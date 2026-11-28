@@ -41,8 +41,11 @@ export default {
     if (pathname === '/api/public/settings' && response.ok) {
       const contentType = response.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
+        // 先克隆再解析：解析会消费 body，若直接对 response.json() 解析失败，
+        // body 已不可用，无法再原样返回，违背“失败即放行”。
+        const forParse = response.clone();
         try {
-          const json = await response.json();
+          const json = await forParse.json();
           if (json && json.data && typeof json.data === 'object') {
             for (const key of Object.keys(json.data)) {
               if (STRIP_KEYS.has(key) || key.startsWith('sso_')) {
@@ -51,16 +54,17 @@ export default {
             }
           }
           const headers = new Headers(response.headers);
-          // 重新序列化后 body 长度变化，旧的编码/长度头失效
+          // 重新序列化后 body 长度/校验值变化，旧的编码/长度/ETag 头失效
           headers.delete('content-encoding');
           headers.delete('content-length');
+          headers.delete('etag');
           headers.set('content-type', 'application/json; charset=utf-8');
           return new Response(JSON.stringify(json), {
             status: response.status,
             headers,
           });
         } catch (e) {
-          // 解析失败时原样返回，不挡正常请求
+          // 解析失败时原样返回原始响应（body 未被消费）
           return response;
         }
       }
